@@ -1,6 +1,6 @@
 {
   "name": "neko-memory",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Zero-dependency local long-term memory plugin with 2D/3D interactive Star Map for Google Antigravity",
   "type": "module",
   "license": "MIT",
@@ -8,7 +8,9 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "test": "node --test test/memory-store.test.mjs",
+    "test": "node --test test/*.test.mjs",
+    "patrol": "node scripts/patrol.mjs",
+    "backup": "node scripts/patrol.mjs --backup-only",
     "preview:panel": "node sidecars/memory_panel/server.mjs"
   },
   "keywords": [

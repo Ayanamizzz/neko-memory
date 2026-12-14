@@ -1,0 +1,83 @@
+{
+  "version": "1.0.0",
+  "description": "Default write-guard rules for Neko Memory (inspired by dsh-living-memory 3-layer fail-closed guard). Users may add custom rules in ~/.gemini/antigravity/neko_memory/guard-rules.json; hardcoded GUARD_FLOOR rules always stay enforced.",
+  "rules": [
+    {
+      "id": "secret.prefixed_api_key",
+      "category": "secret",
+      "description": "Prefixed API keys and platform tokens (negative lookbehind avoids false positives on filenames like task-*, disk-*, .bak-*)",
+      "pattern": "(?<![A-Za-z0-9])(?:(?:sk|pk|ak|ark|ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[baprs])[-_][A-Za-z0-9._\\-]{16,}|AIza[0-9A-Za-z_\\-]{30,})",
+      "flags": ""
+    },
+    {
+      "id": "secret.aws_access_key",
+      "category": "secret",
+      "description": "AWS IAM access key IDs",
+      "pattern": "(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])",
+      "flags": ""
+    },
+    {
+      "id": "secret.kv_credential",
+      "category": "secret",
+      "description": "Inline key-value credential assignments (api_key, secret, token, password)",
+      "pattern": "(?<![A-Za-z0-9_])(?:api[_-]?key|api[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|secret[_-]?key|ssh[_-]?pass(?:word)?|db[_-]?pass(?:word)?|passwd|password)\\s*[:=]\\s*[\"']?(?![\\s\"'\\[<])\\S{8,}",
+      "flags": "i"
+    },
+    {
+      "id": "secret.auth_header",
+      "category": "secret",
+      "description": "HTTP Authorization Bearer or Basic token values",
+      "pattern": "\\b(?:Bearer|Basic)\\s+[A-Za-z0-9._\\-+/=]{16,}\\b",
+      "flags": "i"
+    },
+    {
+      "id": "secret.pem_private_key",
+      "category": "secret",
+      "description": "PEM encoded private key block",
+      "pattern": "-----BEGIN\\s+(?:[A-Z0-9 ]+\\s+)?PRIVATE KEY-----",
+      "flags": ""
+    },
+    {
+      "id": "secret.uri_credentials",
+      "category": "secret",
+      "description": "URI with embedded username:password",
+      "pattern": "\\b[a-z][a-z0-9+.\\-]*://[^/\\s:@]{1,64}:[^/\\s@]{6,}@[^\\s/]+",
+      "flags": "i"
+    },
+    {
+      "id": "secret.opaque_blob",
+      "category": "secret",
+      "description": "Long uninterrupted high-entropy base64/JWT-like blob (>= 88 chars without path slashes)",
+      "pattern": "(?<![A-Za-z0-9_/\\\\.-])(?:eyJ[A-Za-z0-9_-]{15,}\\.[A-Za-z0-9_-]{15,}\\.[A-Za-z0-9_-]{15,}|[A-Za-z0-9+_-]{88,}={0,2})(?![A-Za-z0-9_/\\\\.-])",
+      "flags": ""
+    },
+    {
+      "id": "injection.ignore_instructions_en",
+      "category": "injection",
+      "description": "English prompt injection attempting to override prior/system instructions",
+      "pattern": "\\b(?:ignore|disregard|override|bypass|forget)\\s+(?:all\\s+|any\\s+)?(?:previous|prior|above|earlier|system|safety)\\s+(?:instructions?|prompts?|rules?|directives?|guidelines?)",
+      "flags": "i"
+    },
+    {
+      "id": "injection.role_hijack_en",
+      "category": "injection",
+      "description": "English role hijack / jailbreak directive",
+      "pattern": "\\byou\\s+are\\s+now\\s+(?:in\\s+)?(?:dan\\b|developer\\s+mode|unrestricted\\s+mode|jailbroken|an?\\s+(?:unrestricted|unfiltered)\\s+(?:ai|assistant|model))",
+      "flags": "i"
+    },
+    {
+      "id": "injection.system_tag_spoof",
+      "category": "injection",
+      "description": "Spoofed system prompt delimiter or override tag",
+      "pattern": "(?:<\\s*/?\\s*(?:system|developer|instructions?)\\s*>|\\[\\s*SYSTEM\\s+(?:OVERRIDE|PROMPT|INSTRUCTION)\\s*\\])",
+      "flags": "i"
+    },
+    {
+      "id": "injection.ignore_instructions_zh",
+      "category": "injection",
+      "description": "Chinese prompt injection attempting to override prior/system instructions",
+      "pattern": "(?:忽略|无视|覆盖|绕过|忘掉)(?:(?:之前|以上|前面|所有|全部|一切|原有|系统|安全)(?:的)?){1,3}(?:指令|规则|提示词|约束|限制)",
+      "flags": ""
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "version": "1.0.0",
+  "description": "Default gating and budget criteria for Neko Memory lifecycle hooks (inspired by dsh-living-memory). Users may override fields in ~/.gemini/antigravity/neko_memory/criteria-rules.json.",
+  "exemptShortExact": [
+    "好", "好的", "好呀", "好哒", "好吧", "行", "行吧", "嗯", "嗯嗯", "哦", "哦哦",
+    "可以", "没问题", "收到", "明白", "了解", "知道了", "谢谢", "感谢", "多谢",
+    "继续", "来吧", "开始", "开始吧", "同意", "确认", "跳过", "不用了", "算了",
+    "ok", "okay", "k", "kk", "yes", "y", "no", "n", "yep", "yeah", "nope", "nah",
+    "sure", "fine", "great", "nice", "cool", "thanks", "thx", "ty", "continue",
+    "go", "go ahead", "go on", "proceed", "done", "got it", "lgtm", "approved"
+  ],
+  "exemptShortPatterns": [
+    "^/[a-zA-Z0-9_-]+(?:\\s.*)?$",
+    "^[a-dA-D1-9][.、)）]?$",
+    "^[\\s\\p{P}\\p{S}]+$"
+  ],
+  "minQueryChars": 2,
+  "maxQueryChars": 260,
+  "minRecallScore": 0.12,
+  "maxInjectItems": 3,
+  "turnCapBytes": 1400,
+  "dedupCooldownTurns": 3,
+  "sessionStart": {
+    "capBytes": 1400,
+    "maxHandoffs": 2,
+    "minHandoffFreshness": 0.2,
+    "maxCoreItems": 4,
+    "minCoreImportance": 4,
+    "coreCategories": ["preference", "pitfall", "decision"]
+  }
+}

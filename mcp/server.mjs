@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { NekoMemoryStore } from '../lib/memory-store.mjs';
+import { checkWriteGuard } from '../lib/guard.mjs';
+import { readEpisodicContext } from '../lib/episodic.mjs';
+import { runOnlineBackup, checkDbHealth } from '../lib/backup.mjs';
+import { readHookMetrics, formatMetricsSummary } from '../lib/telemetry.mjs';
 
 const store = new NekoMemoryStore();
 
@@ -31,9 +35,50 @@ const TOOLS = [
         tags: { type: 'string', description: 'Optional comma-separated tags.' },
         workspace: { type: 'string', description: 'Optional project/workspace name.' },
         importance: { type: 'number', description: 'Importance 1-5 (default 3; 5 = core preference/rule).' },
-        half_life_days: { type: 'number', description: 'Freshness half-life in days (defaults by category: preference=365, decision/pitfall=90, project=60, fact=30, handoff=14).' }
+        half_life_days: { type: 'number', description: 'Freshness half-life in days (defaults by category: preference=365, decision/pitfall=90, project=60, fact=30, handoff=14).' },
+        source_conversation_id: { type: 'string', description: 'Optional Antigravity conversationId anchor (auto-populated by PreToolUse hook).' },
+        source_transcript_path: { type: 'string', description: 'Optional local transcript.jsonl path anchor (auto-populated by PreToolUse hook).' },
+        source_step_idx: { type: 'number', description: 'Optional transcript step index anchor (auto-populated by PreToolUse hook).' },
+        supersedes_id: { type: 'number', description: 'Optional ID of an older conflicting memory to non-destructively supersede (archives the old row and links history).' },
+        supersede_reason: { type: 'string', description: 'Optional brief reason explaining why the old memory was superseded.' }
       },
       required: ['content']
+    }
+  },
+  {
+    name: 'neko_memory_history',
+    description: 'View the non-destructive supersede evolution timeline (older -> newer) for a memory ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        memory_id: { type: 'number', description: 'Memory ID to trace history for.' }
+      },
+      required: ['memory_id']
+    }
+  },
+  {
+    name: 'neko_memory_maintain',
+    description: 'Check Neko Memory SQLite health, hook auto-recall/guard metrics, and optionally run an online WAL-safe SQLite hot-backup or token reindex.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['status', 'backup', 'reindex'], description: 'Maintenance action: status (default), backup (online hot-backup + quick_check + 7-day rotation), or reindex (rebuild tokens_index).' },
+        keep_days: { type: 'number', description: 'Backup retention window in days when action=backup (default 7).' }
+      }
+    }
+  },
+  {
+    name: 'neko_memory_read_episodic',
+    description: 'Read original conversation excerpts around a memory\'s episodic source anchor (conversationId + transcript.jsonl + step_index) when a distilled summary needs deeper original context.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        memory_id: { type: 'number', description: 'Memory ID whose episodic transcript anchor should be read.' },
+        max_chars: { type: 'number', description: 'Max characters to return (default 3000, max 8000).' },
+        window_before: { type: 'number', description: 'Transcript steps before anchor to include (default 18).' },
+        window_after: { type: 'number', description: 'Transcript steps after anchor to include (default 6).' }
+      },
+      required: ['memory_id']
     }
   },
   {
@@ -93,7 +138,7 @@ function send(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
 
-function handleCallTool(name, args = {}) {
+async function handleCallTool(name, args = {}) {
   if (name === 'neko_memory_recall') {
     const results = store.recall({
       query: args.query,
@@ -104,26 +149,102 @@ function handleCallTool(name, args = {}) {
     if (results.length === 0) {
       return { content: [{ type: 'text', text: '没有检索到相关的长期记忆。' }] };
     }
-    const lines = results.map((m) =>
-      `[#${m.id} | ${m.category} | ${m.time_label} | 鲜活度 ${m.freshness_pct}% | 重要度 ${m.importance}/5] ${m.content}${m.tags ? ` (标签: ${m.tags})` : ''}`
-    );
+    const lines = results.map((m) => {
+      const anchor = m.source_conversation_id ? ` | 锚点 ${String(m.source_conversation_id).slice(0, 8)}` : '';
+      return `[#${m.id} | ${m.category} | ${m.time_label} | 鲜活度 ${m.freshness_pct}% | 重要度 ${m.importance}/5${anchor}] ${m.content}${m.tags ? ` (标签: ${m.tags})` : ''}`;
+    });
     return { content: [{ type: 'text', text: `召回 ${results.length} 条相关记忆：\n` + lines.join('\n') }] };
   }
 
   if (name === 'neko_memory_remember') {
+    const guard = checkWriteGuard(args);
+    if (guard.blocked) {
+      return { content: [{ type: 'text', text: guard.reason }], isError: true };
+    }
     const res = store.remember({
       content: args.content,
       category: args.category || 'fact',
       tags: args.tags || '',
       workspace: args.workspace || '',
       importance: args.importance,
-      half_life_days: args.half_life_days
+      half_life_days: args.half_life_days,
+      source_conversation_id: args.source_conversation_id || '',
+      source_transcript_path: args.source_transcript_path || '',
+      source_step_idx: args.source_step_idx,
+      supersedes_id: args.supersedes_id,
+      supersede_reason: args.supersede_reason || ''
     });
     const m = res.memory;
+    const anchorNote = m.source_conversation_id ? ` | 锚点 ${String(m.source_conversation_id).slice(0, 8)}` : '';
+    const verb = res.action === 'superseded'
+      ? `替代旧记忆 #${res.superseded_id} 并新建`
+      : (res.action === 'created' ? '记住' : '更新合并');
     return {
       content: [{
         type: 'text',
-        text: `已${res.action === 'created' ? '记住' : '更新合并'}记忆 #${m.id} [${m.category} | 半衰期 ${m.half_life_days} 天]：${m.content}`
+        text: `已${verb}记忆 #${m.id} [${m.category} | 半衰期 ${m.half_life_days} 天${anchorNote}]：${m.content}`
+      }]
+    };
+  }
+
+  if (name === 'neko_memory_history') {
+    const chain = store.getHistory(args.memory_id);
+    if (chain.length === 0) {
+      return { content: [{ type: 'text', text: `未找到记忆 #${args.memory_id}。` }], isError: true };
+    }
+    const lines = chain.map((m, idx) => {
+      const status = m.superseded_by > 0
+        ? `已被 #${m.superseded_by} 替代${m.supersede_reason ? `（原因: ${m.supersede_reason}）` : ''}`
+        : (m.archived ? '已归档' : '当前生效');
+      return `${idx + 1}. [#${m.id} | ${status} | ${m.category} | ${m.time_label}] ${m.content}`;
+    });
+    return {
+      content: [{
+        type: 'text',
+        text: `记忆 #${args.memory_id} 演化历史（共 ${chain.length} 个版本）：\n` + lines.join('\n')
+      }]
+    };
+  }
+
+  if (name === 'neko_memory_maintain') {
+    const action = String(args.action || 'status').trim().toLowerCase();
+    const lines = [];
+    if (action === 'reindex') {
+      const rx = store.reindexTokens();
+      lines.push(`索引重建完成：扫描 ${rx.total} 条，更新 ${rx.updated} 条 tokens_index。`);
+    }
+    if (action === 'backup') {
+      const bk = await runOnlineBackup({ dbPath: store.dbPath, keepDays: args.keep_days || 7 });
+      if (!bk.ok) {
+        return { content: [{ type: 'text', text: `在线热备失败：${bk.error}` }], isError: true };
+      }
+      lines.push(`在线热备完成：${bk.backupPath}（${bk.sizeBytes} B，${bk.pages} pages，quick_check=${bk.quickCheck}，当前保留 ${bk.totalBackups} 份，清理 ${bk.prunedCount} 份）。`);
+    }
+    const health = checkDbHealth(store.dbPath);
+    const s = health.stats || {};
+    lines.push(`数据库健康：${health.ok ? 'OK' : '异常'}（quick_check=${health.quickCheck} | 活跃 ${s.active_count || 0} / 归档 ${s.archived_count || 0} / 已替代 ${s.superseded_count || 0} / 含锚点 ${s.anchored_count || 0} | 备份 ${health.backupsCount || 0} 份）`);
+    lines.push(formatMetricsSummary(readHookMetrics()));
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
+  }
+
+  if (name === 'neko_memory_read_episodic') {
+    const m = store.getById(args.memory_id);
+    if (!m) {
+      return { content: [{ type: 'text', text: `未找到记忆 #${args.memory_id}。` }], isError: true };
+    }
+    const ctx = readEpisodicContext(m, {
+      maxChars: args.max_chars,
+      windowBefore: args.window_before,
+      windowAfter: args.window_after
+    });
+    if (!ctx.ok) {
+      return { content: [{ type: 'text', text: ctx.error }], isError: true };
+    }
+    const header = `记忆 #${m.id} 的原始对话回溯（会话 ${ctx.conversationId || 'unknown'} | 锚点 step ${ctx.anchorStep} | 摘录 ${ctx.entryCount} 条）：`;
+    return {
+      content: [{
+        type: 'text',
+        text: `${header}\n\n${ctx.excerpt}`
       }]
     };
   }
@@ -146,10 +267,15 @@ function handleCallTool(name, args = {}) {
       include_archived: Boolean(args.include_archived),
       limit: Number(args.limit) || 20
     });
-    const header = `猫猫的记忆库统计：活跃 ${stats.active_count} 条 | 归档 ${stats.archived_count} 条 | 累计召回 ${stats.total_recalls} 次`;
+    const header = `猫猫的记忆库统计：活跃 ${stats.active_count} 条 | 归档 ${stats.archived_count} 条（其中已替代 ${stats.superseded_count} 条）| 含锚点 ${stats.anchored_count} 条 | 累计召回 ${stats.total_recalls} 次`;
     const body = items.length === 0
       ? '（暂无记忆）'
-      : items.map((m) => `[#${m.id}${m.archived ? ' 已归档' : ''} | ${m.category} | ${m.time_label} | 鲜活度 ${m.freshness_pct}%] ${m.content}`).join('\n');
+      : items.map((m) => {
+        const badge = m.superseded_by > 0
+          ? ` 已替代->#${m.superseded_by}`
+          : (m.archived ? ' 已归档' : '');
+        return `[#${m.id}${badge} | ${m.category} | ${m.time_label} | 鲜活度 ${m.freshness_pct}%] ${m.content}`;
+      }).join('\n');
     return { content: [{ type: 'text', text: `${header}\n\n${body}` }] };
   }
 
@@ -189,7 +315,7 @@ function handleCallTool(name, args = {}) {
 
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
 
-rl.on('line', (line) => {
+async function processLine(line) {
   const trimmed = line.trim();
   if (!trimmed) return;
   let req;
@@ -209,13 +335,13 @@ rl.on('line', (line) => {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'neko-memory', version: '1.1.0' }
+          serverInfo: { name: 'neko-memory', version: '1.2.0' }
         }
       });
     } else if (method === 'tools/list') {
       send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
     } else if (method === 'tools/call') {
-      const result = handleCallTool(params?.name, params?.arguments || {});
+      const result = await handleCallTool(params?.name, params?.arguments || {});
       send({ jsonrpc: '2.0', id, result });
     } else if (method === 'ping') {
       send({ jsonrpc: '2.0', id, result: {} });
@@ -229,4 +355,9 @@ rl.on('line', (line) => {
       result: { content: [{ type: 'text', text: `错误: ${err.message}` }], isError: true }
     });
   }
+}
+
+let rpcQueue = Promise.resolve();
+rl.on('line', (line) => {
+  rpcQueue = rpcQueue.then(() => processLine(line));
 });

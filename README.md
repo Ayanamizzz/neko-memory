@@ -28,6 +28,10 @@
 - **⏳ 会自然淡忘（智能半衰期）**：每条记忆都有「鲜活度」，随时间按半衰期柔和衰减——不删除，只是权重变低；再次被召回时会自动唤醒刷新鲜活度。
 - **🔍 平时零上下文占用，按证据精准召回**：不会把全部记忆塞进每轮对话，只在相关时通过中文二/三元组分词 + IDF 证据权重检索最相关的 3–5 条注入。
 - **🧠 跨会话不失忆 & 自动去重**：通过本地 SQLite 永久保存在 `~/.gemini/antigravity/neko_memory/memory.db`，Antigravity 客户端升级也不会丢失；写入高相似度记忆时自动合并更新。
+- **⚡ Living Memory 生命周期 Hooks 与自维护（v1.2 新增，受 `dsh-living-memory` 启发）**：
+  - **原生生命周期 Hooks（`hooks.json`）**：`SessionStart` 启动交接注入 + `PreInvocation` 回合级冻结自动召回（`invocationNum === 0` 保 KV Cache、`exemptShort` 短回复零开销、`/compact` 自动压缩桥接）+ `PreToolUse` 三层 Fail-Closed 写入安全闸（防密钥/Token 与中英文 Prompt Injection）。
+  - **ICU 中文分词 + 领域同义词 + 路径噪声隔离**：使用 Node 内置 `Intl.Segmenter('zh-CN')`，支持 `~/.gemini/antigravity/neko_memory/dict-extra.json` 热重载同义词词典，并自动剔除 `/home/<user>/project/` 等路径样板噪声。
+  - **情景原文锚点与冲突演化**：自动绑定 Antigravity `conversationId` + `transcript.jsonl` + `step_index` 供 `neko_memory_read_episodic` 回溯原话；支持 `supersedes_id` 无损替代旧记忆与演化历史追溯；内置 Node 24 原生 `node:sqlite` 在线热备（`PRAGMA quick_check` + 7 天轮转）与轻量 `< 2 KB` 统计。
 
 ---
 
@@ -49,7 +53,7 @@
 ### 方式一：Antigravity CLI 一键安装（推荐）
 
 ```bash
-agy plugin install https://github.com/tonyfvc2/neko-memory
+agy plugin install https://github.com/Ayanamizzz/neko-memory
 ```
 
 ### 方式二：Windows 一键安装（无需单独安装 Node.js）
@@ -72,16 +76,35 @@ chmod +x install.sh && ./install.sh
 
 ## 🛠️ 提供的 MCP 工具
 
-安装后，Antigravity Agent 会自动获得以下 6 个本地工具：
+安装后，Antigravity Agent 会自动获得以下 9 个本地工具：
 
 | 工具名 | 功能说明 |
 | :--- | :--- |
-| `neko_memory_recall` | 按中文/英文自然语言检索最相关的记忆（带相对时间与鲜活度） |
-| `neko_memory_remember` | 写入长期记忆（自动按分类配置半衰期并合并高相似重复项） |
+| `neko_memory_recall` | 按中文/英文自然语言检索最相关的记忆（带相对时间、鲜活度、同义词扩展与锚点标识） |
+| `neko_memory_remember` | 写入长期记忆（自动半衰期、去重合并、安全闸拦截、情景锚点绑定，支持 `supersedes_id` 无损替代旧记忆） |
 | `neko_memory_forget` | 软归档指定 ID 的记忆（可在星图面板中随时恢复） |
-| `neko_memory_list` | 列出活跃/归档记忆与数据库统计 |
+| `neko_memory_list` | 列出活跃/归档/已替代记忆与数据库统计 |
+| `neko_memory_read_episodic` | 按记忆锚点回溯 `transcript.jsonl` 原始对话上下文（仅限 `~/.gemini/` 白名单目录） |
+| `neko_memory_history` | 查看某条记忆的冲突替代演化时间线（旧版本 → 当前版本） |
+| `neko_memory_maintain` | 查看数据库健康与 Hook 统计，并支持触发在线热备（`backup`）或分词索引重建（`reindex`） |
 | `neko_memory_import_file` | 从本地 `.json` / `.csv` / `.md` / `.txt` 文件批量导入记忆（支持重复策略） |
 | `neko_memory_export_file` | 将全部本地长期记忆导出为 `.json` / `.csv` / `.md` 备份文件 |
+
+### 本地自定义配置与维护命令
+
+所有自定义配置均放在 `~/.gemini/antigravity/neko_memory/`（插件升级不覆盖）：
+
+- `dict-extra.json`：自定义领域专词与同义词组（修改即热重载，免重建索引）。
+- `guard-rules.json`：追加自定义写入拦截正则（内置硬编码 `GUARD_FLOOR` 兜底不可绕过）。
+- `criteria-rules.json`：覆写 `exemptShort`、字节预算与召回阈值。
+
+```bash
+npm test            # 运行全部单元测试与 Hook CLI 契约测试
+npm run patrol      # 在线热备 + quick_check + 7 天轮转 + 健康与统计报告
+npm run backup      # 仅执行在线热备
+```
+
+环境变量降级开关：`NEKO_HOOKS_OFF=1`、`NEKO_AUTO_RECALL_OFF=1`、`NEKO_SESSION_START_OFF=1`、`NEKO_WRITE_GUARD_OFF=1`、`NEKO_EPISODIC_ANCHOR_OFF=1`、`NEKO_DICT_OFF=1`、`NEKO_HOOK_METRICS_OFF=1`、`NEKO_HOOK_DEBUG=1`。
 
 ### 打开记忆星图面板
 

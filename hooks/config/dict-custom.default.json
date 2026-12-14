@@ -1,0 +1,35 @@
+{
+  "version": "1.0.0",
+  "description": "Default bilingual domain dictionary & synonym groups for Neko Memory (inspired by dsh-living-memory dict-custom.json). Add personal/project-specific terms in ~/.gemini/antigravity/neko_memory/dict-extra.json without editing plugin files.",
+  "compounds": [
+    "antigravity",
+    "neko-memory",
+    "hooks.json",
+    "mcp_config.json",
+    "plugin.json",
+    "agents.md",
+    "transcript.jsonl",
+    "node:sqlite",
+    "prompt injection",
+    "kv cache",
+    "上下文压缩",
+    "长期记忆",
+    "星图面板",
+    "生命周期钩子",
+    "写入安全闸",
+    "回合级冻结",
+    "原文锚点"
+  ],
+  "synonyms": [
+    ["热修改", "热回滚", "热回档", "热修", "热更新", "热补丁", "hot-patch", "hotpatch", "hotfix"],
+    ["上下文压缩", "压缩上下文", "压缩", "/compact", "compact", "摘要压缩"],
+    ["钩子", "hook", "hooks", "hooks.json", "生命周期钩子"],
+    ["凭据", "密钥", "密码", "token", "secret", "api_key", "credential", "password"],
+    ["交接", "交接摘要", "handoff", "上下文交接", "进度交接"],
+    ["踩坑", "避坑", "故障", "排障", "pitfall", "bug", "报错"],
+    ["偏好", "习惯", "风格", "preference"],
+    ["回溯", "原文", "锚点", "对话记录", "transcript", "episodic"],
+    ["备份", "热备", "快照", "backup", "snapshot"],
+    ["提示词注入", "prompt injection", "越狱", "指令注入"]
+  ]
+}
