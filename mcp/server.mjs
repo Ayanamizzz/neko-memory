@@ -3,7 +3,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { NekoMemoryStore } from '../lib/memory-store.mjs';
 import { checkWriteGuard } from '../lib/guard.mjs';
-import { readEpisodicContext } from '../lib/episodic.mjs';
+import { readEpisodicContext, readConversationContext } from '../lib/episodic.mjs';
+import { listRecentSessions, readRecentProjectNotes, formatSessionLine, formatProjectNoteLine } from '../lib/timeline.mjs';
 import { runOnlineBackup, checkDbHealth } from '../lib/backup.mjs';
 import { readHookMetrics, formatMetricsSummary } from '../lib/telemetry.mjs';
 
@@ -69,16 +70,30 @@ const TOOLS = [
   },
   {
     name: 'neko_memory_read_episodic',
-    description: 'Read original conversation excerpts around a memory\'s episodic source anchor (conversationId + transcript.jsonl + step_index) when a distilled summary needs deeper original context.',
+    description: 'Read original conversation excerpts either by a memory_id anchor OR directly by conversation_id (full UUID or 8-char prefix from the timeline). Sensitive credentials are automatically redacted.',
     inputSchema: {
       type: 'object',
       properties: {
-        memory_id: { type: 'number', description: 'Memory ID whose episodic transcript anchor should be read.' },
-        max_chars: { type: 'number', description: 'Max characters to return (default 3000, max 8000).' },
-        window_before: { type: 'number', description: 'Transcript steps before anchor to include (default 18).' },
-        window_after: { type: 'number', description: 'Transcript steps after anchor to include (default 6).' }
-      },
-      required: ['memory_id']
+        memory_id: { type: 'number', description: 'Optional memory ID whose episodic transcript anchor should be read.' },
+        conversation_id: { type: 'string', description: 'Optional Antigravity conversation ID (full UUID or 6+ char prefix) to inspect directly.' },
+        mode: { type: 'string', enum: ['recent', 'start', 'tail'], description: 'When reading by conversation_id: recent (default, opening+closing balance), start, or tail.' },
+        max_chars: { type: 'number', description: 'Max characters to return (default 3500, max 8000).' },
+        window_before: { type: 'number', description: 'Transcript steps before memory anchor to include (default 18).' },
+        window_after: { type: 'number', description: 'Transcript steps after memory anchor to include (default 6).' }
+      }
+    }
+  },
+  {
+    name: 'neko_memory_recent_sessions',
+    description: 'List recent local conversations timeline (including casual chats and project work) plus optional recent pj project handoffs, so you can see what was discussed recently and follow up with neko_memory_read_episodic(conversation_id=...).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number', description: 'Max recent conversations to return (default 8, max 20).' },
+        days: { type: 'number', description: 'Lookback window in days (default 30).' },
+        search: { type: 'string', description: 'Optional keyword filter across recent conversation topics and project notes.' },
+        include_projects: { type: 'boolean', description: 'Whether to include recent pj project handoff notes (default true).' }
+      }
     }
   },
   {
@@ -228,6 +243,27 @@ async function handleCallTool(name, args = {}) {
   }
 
   if (name === 'neko_memory_read_episodic') {
+    const convIdArg = String(args.conversation_id || '').trim();
+    if (convIdArg) {
+      const ctx = readConversationContext(convIdArg, {
+        maxChars: args.max_chars,
+        mode: args.mode
+      });
+      if (!ctx.ok) {
+        return { content: [{ type: 'text', text: ctx.error }], isError: true };
+      }
+      const header = `会话 ${ctx.conversationId} 的原始对话回溯（共 ${ctx.totalEntries} 条，摘录 ${ctx.entryCount} 条）：`;
+      return {
+        content: [{
+          type: 'text',
+          text: `${header}\n\n${ctx.excerpt}`
+        }]
+      };
+    }
+
+    if (args.memory_id === undefined || args.memory_id === null) {
+      return { content: [{ type: 'text', text: '请提供 memory_id 或 conversation_id。' }], isError: true };
+    }
     const m = store.getById(args.memory_id);
     if (!m) {
       return { content: [{ type: 'text', text: `未找到记忆 #${args.memory_id}。` }], isError: true };
@@ -247,6 +283,31 @@ async function handleCallTool(name, args = {}) {
         text: `${header}\n\n${ctx.excerpt}`
       }]
     };
+  }
+
+  if (name === 'neko_memory_recent_sessions') {
+    const limit = Math.min(20, Math.max(1, Number(args.limit) || 8));
+    const days = Math.max(1, Number(args.days) || 30);
+    const search = String(args.search || '').trim();
+    const includeProjects = args.include_projects !== false;
+
+    const sessions = listRecentSessions({ limit, days, search });
+    const parts = [];
+    if (sessions.length > 0) {
+      parts.push(`近期对话时间线（近 ${days} 天，命中 ${sessions.length} 条）：\n${sessions.map(formatSessionLine).join('\n')}`);
+    } else {
+      parts.push(`近 ${days} 天内未找到匹配的对话记录。`);
+    }
+
+    if (includeProjects) {
+      const notes = readRecentProjectNotes({ limit: Math.min(8, limit), days, search });
+      if (notes.length > 0) {
+        parts.push(`近期项目交接 (pj)（命中 ${notes.length} 条）：\n${notes.map(formatProjectNoteLine).join('\n')}`);
+      }
+    }
+
+    parts.push('提示：如需查看某次对话的原文细节，调用 neko_memory_read_episodic(conversation_id="<前8位ID>")。');
+    return { content: [{ type: 'text', text: parts.join('\n\n') }] };
   }
 
   if (name === 'neko_memory_forget') {

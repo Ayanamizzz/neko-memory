@@ -21,10 +21,17 @@
   "turnCapBytes": 1400,
   "dedupCooldownTurns": 3,
   "sessionStart": {
-    "capBytes": 1400,
-    "maxHandoffs": 2,
+    "capBytes": 2200,
+    "recentSessionsCapBytes": 550,
+    "projectNotesCapBytes": 550,
+    "maxRecentSessions": 5,
+    "recentSessionDays": 14,
+    "maxProjectNotes": 4,
+    "projectNoteDays": 14,
+    "maxHandoffs": 1,
     "minHandoffFreshness": 0.2,
     "maxCoreItems": 4,
+    "maxBulletBytes": 240,
     "minCoreImportance": 4,
     "coreCategories": ["preference", "pitfall", "decision"]
   }

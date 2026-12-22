@@ -30,5 +30,14 @@
         ]
       }
     ]
+  },
+  "neko-memory-session-index": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/stop.mjs",
+        "timeout": 5
+      }
+    ]
   }
 }
