@@ -14,6 +14,7 @@ import {
   readRecentProjectNotes
 } from '../lib/timeline.mjs';
 import { runSessionStart } from '../hooks/session-start.mjs';
+import { runPreInvocation } from '../hooks/pre-invocation.mjs';
 import { runStopHook } from '../hooks/stop.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -273,6 +274,65 @@ test('Stop hook subprocess CLI and MCP neko_memory_recent_sessions + conversatio
     const directReplay = readConversationContext('b77e1234', { brainDirs: [brainDir] });
     assert.equal(directReplay.ok, true);
     assert.ok(directReplay.excerpt.includes('建议拆成三层'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PreInvocation suppresses noisy single generic-term matches while preserving specific recalls', () => {
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'memory.db');
+    const artifactDir = path.join(dir, 'artifacts');
+    fs.mkdirSync(artifactDir, { recursive: true });
+
+    const store = new NekoMemoryStore(dbPath);
+    store.remember({
+      content: '备份规范：自动排除所有明文密码与 Token 配置，避免敏感信息同步到云端',
+      category: 'decision',
+      tags: '备份,token,配置',
+      importance: 5
+    });
+    store.remember({
+      content: '本地代理服务 Mihomo 监听端口 17890，通过 systemd 用户服务自启',
+      category: 'decision',
+      tags: 'mihomo,代理,配置',
+      importance: 5
+    });
+    store.db.close();
+
+    // 1. Generic question hitting only "token" MUST be suppressed
+    const noisyToken = runPreInvocation({
+      conversationId: 'noise-1',
+      artifactDirectoryPath: artifactDir,
+      lastUserInput: '这样的会多消耗token吗',
+      invocationNum: 0,
+      initialNumSteps: 0
+    }, { dbPath });
+    assert.deepEqual(noisyToken.output, {});
+    assert.equal(noisyToken.meta.action, 'no_match');
+
+    // 2. Generic question hitting only "配置" MUST be suppressed
+    const noisyConfig = runPreInvocation({
+      conversationId: 'noise-2',
+      artifactDirectoryPath: artifactDir,
+      lastUserInput: '帮我看看这个配置怎么改',
+      invocationNum: 0,
+      initialNumSteps: 0
+    }, { dbPath });
+    assert.deepEqual(noisyConfig.output, {});
+    assert.equal(noisyConfig.meta.action, 'no_match');
+
+    // 3. Specific domain question MUST still recall cleanly
+    const specific = runPreInvocation({
+      conversationId: 'noise-3',
+      artifactDirectoryPath: artifactDir,
+      lastUserInput: 'Mihomo 代理端口怎么查',
+      invocationNum: 0,
+      initialNumSteps: 0
+    }, { dbPath });
+    assert.equal(specific.meta.action, 'injected');
+    assert.ok(specific.output.injectSteps[0].systemMessage.systemMessage.includes('17890'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

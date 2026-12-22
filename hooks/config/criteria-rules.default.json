@@ -16,10 +16,16 @@
   ],
   "minQueryChars": 2,
   "maxQueryChars": 260,
-  "minRecallScore": 0.12,
-  "maxInjectItems": 3,
-  "turnCapBytes": 1400,
+  "minRecallScore": 0.25,
+  "maxInjectItems": 2,
+  "turnCapBytes": 1000,
   "dedupCooldownTurns": 3,
+  "weakSingleTerms": [
+    "token", "api", "key", "config", "file", "path", "data", "code", "test", "log",
+    "配置", "文件", "路径", "方案", "修改", "更新", "命令", "问题", "方法", "脚本",
+    "项目", "仓库", "服务", "数据", "规则", "本地", "目录", "内容", "使用", "支持",
+    "系统", "工作", "工具", "密码", "密钥", "凭据", "方块", "记录", "信息", "设置"
+  ],
   "sessionStart": {
     "capBytes": 2200,
     "recentSessionsCapBytes": 550,

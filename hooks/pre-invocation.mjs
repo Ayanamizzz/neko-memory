@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import { NekoMemoryStore, resolveDefaultDbPath } from '../lib/memory-store.mjs';
-import { loadCriteria, shouldAutoRecall, buildBoundedInjection } from '../lib/criteria.mjs';
+import { loadCriteria, shouldAutoRecall, buildBoundedInjection, isWeakSingleTermHit } from '../lib/criteria.mjs';
 import { recordHookMetric } from '../lib/telemetry.mjs';
 import {
   isMainModule,
@@ -63,8 +63,8 @@ export function runPreInvocation(payload = {}, options = {}) {
   }
 
   const workspace = extractWorkspaceHint(payload);
-  const maxItems = Math.max(1, Math.min(8, Number(criteria.maxInjectItems) || 3));
-  const minScore = Number(criteria.minRecallScore ?? 0.12);
+  const maxItems = Math.max(1, Math.min(8, Number(criteria.maxInjectItems) || 2));
+  const minScore = Number(criteria.minRecallScore ?? 0.25);
   const recordRecall = options.recordRecall !== undefined
     ? Boolean(options.recordRecall)
     : isEnvFlagOn('NEKO_HOOK_RECORD_RECALL');
@@ -77,7 +77,7 @@ export function runPreInvocation(payload = {}, options = {}) {
       limit: Math.max(6, maxItems * 2),
       min_score: minScore,
       record_recall: recordRecall
-    });
+    }).filter((m) => !isWeakSingleTermHit(m, criteria));
 
     const freshHits = candidates
       .filter((m) => recentById[String(m.id)] === undefined)
@@ -107,7 +107,7 @@ export function runPreInvocation(payload = {}, options = {}) {
         ? '检测到上下文压缩，以下为本轮自动桥接召回的相关长期记忆（背景参考）：'
         : '以下为本轮自动召回的相关本地长期记忆（背景参考，已按相关度筛选）：',
       memories: freshHits,
-      capBytes: Number(criteria.turnCapBytes) || 1400
+      capBytes: Number(criteria.turnCapBytes) || 1000
     });
 
     if (!built.text) {
